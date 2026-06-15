@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI-Work360 · Monolith → Microservices Architecture</title>
+<meta name="description" content="Staff-engineer architecture brief: decomposing the AI-Work360 multi-tenant modular monolith into microservices with high availability and zero-downtime blue-green delivery." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --paper:#F6F7F9;
+    --surface:#FFFFFF;
+    --ink:#0E1A2B;
+    --ink-soft:#3C4A5C;
+    --ink-faint:#697789;
+    --line:#DFE3EA;
+    --line-soft:#ECEFF3;
+    --blue:#1E5BD6;      /* the "blue" environment */
+    --blue-deep:#143C8F;
+    --blue-wash:#EAF0FC;
+    --green:#0E9F6E;     /* the "green" environment */
+    --green-deep:#0A6B4B;
+    --green-wash:#E6F6EF;
+    --amber:#B26B00;
+    --amber-wash:#FBF1DF;
+    --red:#C0392B;
+    --red-wash:#FBEAE7;
+    --display:"Space Grotesk",system-ui,sans-serif;
+    --body:"IBM Plex Sans",system-ui,sans-serif;
+    --mono:"IBM Plex Mono",ui-monospace,monospace;
+    --rail:300px;
+    --content:840px;
+    --r:10px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+  body{
+    margin:0;background:var(--paper);color:var(--ink);
+    font-family:var(--body);font-size:16.5px;line-height:1.66;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--blue);text-decoration:none}
+  a:hover{text-decoration:underline}
+  ::selection{background:var(--blue);color:#fff}
+
+  /* ---------- the blue/green signature rule ---------- */
+  .bg-rule{height:4px;border:0;margin:0;
+    background:linear-gradient(90deg,var(--blue) 0 50%,var(--green) 50% 100%);}
+
+  /* ---------- layout shell ---------- */
+  .shell{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);
+    max-width:1480px;margin:0 auto;}
+
+  /* ---------- sidebar ---------- */
+  .rail{position:sticky;top:0;align-self:start;height:100vh;overflow-y:auto;
+    border-right:1px solid var(--line);background:var(--surface);padding:30px 22px 60px;}
+  .brand{display:flex;align-items:center;gap:11px;margin-bottom:6px}
+  .brand .mark{width:30px;height:30px;border-radius:7px;flex:none;
+    background:linear-gradient(135deg,var(--blue) 0 50%,var(--green) 50% 100%);
+    box-shadow:0 2px 8px rgba(20,60,143,.25);}
+  .brand .name{font-family:var(--display);font-weight:700;font-size:15px;letter-spacing:-.01em;line-height:1.2}
+  .brand .sub{font-family:var(--mono);font-size:10.5px;color:var(--ink-faint);text-transform:uppercase;letter-spacing:.13em}
+  .rail-meta{font-family:var(--mono);font-size:11px;color:var(--ink-faint);
+    border-top:1px solid var(--line-soft);margin-top:18px;padding-top:14px;line-height:1.9}
+  .toc{margin-top:20px;display:flex;flex-direction:column;gap:1px}
+  .toc a{display:flex;gap:11px;align-items:baseline;padding:7px 9px;border-radius:7px;
+    color:var(--ink-soft);font-size:13.5px;line-height:1.35;transition:background .15s,color .15s}
+  .toc a:hover{background:var(--line-soft);text-decoration:none;color:var(--ink)}
+  .toc a.active{background:var(--blue-wash);color:var(--blue-deep);font-weight:600}
+  .toc a .n{font-family:var(--mono);font-size:11px;color:var(--ink-faint);flex:none;width:20px}
+  .toc a.active .n{color:var(--blue)}
+
+  /* ---------- main ---------- */
+  .main{min-width:0;padding:0 clamp(20px,5vw,72px)}
+  .wrap{max-width:var(--content);margin:0 auto}
+
+  /* ---------- hero ---------- */
+  .hero{padding:72px 0 38px}
+  .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--ink-faint);margin-bottom:20px}
+  .eyebrow b{color:var(--blue)}
+  .hero h1{font-family:var(--display);font-weight:700;letter-spacing:-.025em;line-height:1.02;
+    font-size:clamp(36px,6.2vw,62px);margin:0 0 22px}
+  .hero h1 .arrow{color:var(--ink-faint);font-weight:400}
+  .hero h1 .ms{background:linear-gradient(90deg,var(--blue),var(--green));
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  .lede{font-size:19px;line-height:1.6;color:var(--ink-soft);max-width:64ch}
+  .hero-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin:40px 0 8px;
+    border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--surface)}
+  .hero-stats div{padding:18px 18px;border-right:1px solid var(--line-soft)}
+  .hero-stats div:last-child{border-right:0}
+  .hero-stats .k{font-family:var(--display);font-weight:700;font-size:26px;line-height:1;letter-spacing:-.02em}
+  .hero-stats .l{font-family:var(--mono);font-size:10.5px;text-transform:uppercase;letter-spacing:.1em;
+    color:var(--ink-faint);margin-top:8px}
+  .hero-stats .k.b{color:var(--blue)} .hero-stats .k.g{color:var(--green-deep)} .hero-stats .k.a{color:var(--amber)}
+
+  /* ---------- sections ---------- */
+  section{padding:46px 0;border-top:1px solid var(--line)}
+  .sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:8px}
+  .sec-head .num{font-family:var(--mono);font-size:13px;color:var(--blue);font-weight:600;flex:none}
+  h2{font-family:var(--display);font-weight:700;letter-spacing:-.02em;line-height:1.1;
+    font-size:clamp(25px,3.6vw,33px);margin:0}
+  h3{font-family:var(--display);font-weight:600;letter-spacing:-.01em;font-size:20px;
+    margin:34px 0 8px;color:var(--ink)}
+  h4{font-family:var(--display);font-weight:600;font-size:15.5px;margin:22px 0 6px;color:var(--ink)}
+  p{margin:13px 0}
+  .sec-intro{font-size:17.5px;color:var(--ink-soft);margin-top:4px}
+  strong{font-weight:600;color:var(--ink)}
+  code{font-family:var(--mono);font-size:.86em;background:var(--line-soft);
+    padding:1.5px 6px;border-radius:5px;color:var(--blue-deep);word-break:break-word}
+  ul,ol{margin:13px 0;padding-left:22px}
+  li{margin:7px 0}
+  li::marker{color:var(--ink-faint)}
+
+  /* ---------- callouts ---------- */
+  .note{border:1px solid var(--line);border-left:4px solid var(--blue);background:var(--surface);
+    border-radius:0 var(--r) var(--r) 0;padding:16px 20px;margin:22px 0}
+  .note.warn{border-left-color:var(--amber);background:var(--amber-wash)}
+  .note.green{border-left-color:var(--green);background:var(--green-wash)}
+  .note.risk{border-left-color:var(--red);background:var(--red-wash)}
+  .note .tag{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.12em;
+    font-weight:600;display:block;margin-bottom:6px;color:var(--blue-deep)}
+  .note.warn .tag{color:var(--amber)} .note.green .tag{color:var(--green-deep)} .note.risk .tag{color:var(--red)}
+  .note p{margin:7px 0} .note p:first-of-type{margin-top:0} .note p:last-child{margin-bottom:0}
+
+  /* ---------- tables ---------- */
+  .tbl{width:100%;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;margin:22px 0;background:var(--surface)}
+  .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  table{border-collapse:collapse;width:100%;font-size:14px}
+  th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line-soft);vertical-align:top}
+  thead th{background:var(--ink);color:#fff;font-family:var(--mono);font-size:11px;
+    text-transform:uppercase;letter-spacing:.08em;font-weight:600;border-bottom:0;white-space:nowrap}
+  tbody tr:last-child td{border-bottom:0}
+  tbody tr:hover{background:var(--line-soft)}
+  td code{background:var(--paper)}
+  .mono-cell{font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+  .pill{display:inline-block;font-family:var(--mono);font-size:10.5px;font-weight:600;
+    padding:2px 8px;border-radius:20px;letter-spacing:.03em;white-space:nowrap}
+  .pill.b{background:var(--blue-wash);color:var(--blue-deep)}
+  .pill.g{background:var(--green-wash);color:var(--green-deep)}
+  .pill.a{background:var(--amber-wash);color:var(--amber)}
+  .pill.r{background:var(--red-wash);color:var(--red)}
+  .pill.n{background:var(--line-soft);color:var(--ink-soft)}
+
+  /* ---------- diagrams ---------- */
+  .diagram{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+    padding:22px;margin:24px 0;overflow-x:auto;cursor:zoom-in;transition:border-color .15s,box-shadow .15s}
+  .diagram:hover{border-color:var(--blue);box-shadow:0 4px 18px rgba(20,60,143,.10)}
+  .diagram .cap{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.1em;
+    color:var(--ink-faint);margin-bottom:14px;display:flex;align-items:center;gap:8px}
+  .diagram .cap::before{content:"";width:18px;height:3px;border-radius:2px;
+    background:linear-gradient(90deg,var(--blue) 0 50%,var(--green) 50% 100%)}
+  .diagram .expand-hint{position:absolute;top:14px;right:16px;font-family:var(--mono);font-size:10px;
+    letter-spacing:.08em;text-transform:uppercase;color:var(--ink-faint);opacity:0;transition:opacity .15s;
+    pointer-events:none;display:flex;align-items:center;gap:5px}
+  .diagram:hover .expand-hint{opacity:1}
+  .mermaid{display:flex;justify-content:center;min-width:520px}
+
+  /* ---------- fullscreen diagram lightbox ---------- */
+  .lightbox{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;
+    background:rgba(14,26,43,.86);padding:28px}
+  .lightbox.open{display:flex;animation:lb-fade .16s ease}
+  @keyframes lb-fade{from{opacity:0}to{opacity:1}}
+  @media (prefers-reduced-motion:reduce){.lightbox.open{animation:none}}
+  .lb-stage{background:var(--surface);border-radius:14px;padding:30px 30px 26px;max-width:96vw;max-height:92vh;
+    overflow:auto;box-shadow:0 24px 80px rgba(0,0,0,.5);position:relative}
+  .lb-cap{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.1em;
+    color:var(--ink-faint);margin:0 44px 16px 0}
+  .lb-stage svg{max-width:none;height:auto;display:block;margin:0 auto}
+  .lb-close{position:absolute;top:14px;right:14px;width:38px;height:38px;border-radius:9px;
+    border:1px solid var(--line);background:var(--paper);color:var(--ink);font-size:20px;line-height:1;
+    cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s,border-color .15s}
+  .lb-close:hover{background:var(--red-wash);border-color:var(--red);color:var(--red)}
+
+  /* ---------- service catalog cards ---------- */
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(228px,1fr));gap:12px;margin:22px 0}
+  .card{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);padding:15px 16px}
+  .card h4{margin:0 0 4px;font-size:14.5px}
+  .card .src{font-family:var(--mono);font-size:11px;color:var(--ink-faint);line-height:1.6}
+  .card p{font-size:13px;margin:8px 0 0;color:var(--ink-soft);line-height:1.5}
+
+  /* ---------- phase rail ---------- */
+  .phases{margin:24px 0;border-left:2px solid var(--line);padding-left:0}
+  .phase{position:relative;padding:0 0 26px 26px}
+  .phase::before{content:"";position:absolute;left:-7px;top:4px;width:12px;height:12px;border-radius:50%;
+    background:var(--surface);border:2px solid var(--blue)}
+  .phase:last-child{padding-bottom:0}
+  .phase .ph{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--blue)}
+  .phase h4{margin:3px 0 4px}
+  .phase p{margin:4px 0;font-size:14.5px;color:var(--ink-soft)}
+
+  /* ---------- footer ---------- */
+  footer{border-top:1px solid var(--line);padding:34px 0 70px;color:var(--ink-faint);font-size:13.5px}
+  footer .mono{font-family:var(--mono);font-size:12px}
+
+  /* ---------- mobile topbar ---------- */
+  .topbar{display:none;position:sticky;top:0;z-index:40;background:var(--surface);
+    border-bottom:1px solid var(--line);padding:11px 16px;align-items:center;gap:11px}
+  .topbar .mark{width:24px;height:24px;border-radius:6px;flex:none;
+    background:linear-gradient(135deg,var(--blue) 0 50%,var(--green) 50% 100%)}
+  .topbar .name{font-family:var(--display);font-weight:700;font-size:14px}
+  .menu-btn{margin-left:auto;font-family:var(--mono);font-size:12px;border:1px solid var(--line);
+    background:var(--paper);border-radius:7px;padding:7px 12px;cursor:pointer;color:var(--ink)}
+  .scrim{display:none;position:fixed;inset:0;background:rgba(14,26,43,.4);z-index:45}
+
+  @media (max-width:980px){
+    .shell{grid-template-columns:1fr}
+    .topbar{display:flex}
+    .rail{position:fixed;top:0;left:0;z-index:50;width:300px;max-width:86vw;height:100vh;
+      transform:translateX(-105%);transition:transform .22s ease;box-shadow:0 0 40px rgba(14,26,43,.2)}
+    .rail.open{transform:translateX(0)}
+    .scrim.open{display:block}
+    .hero{padding:34px 0 26px}
+    .hero-stats{grid-template-columns:repeat(2,1fr)}
+    .hero-stats div:nth-child(2){border-right:0}
+    .hero-stats div:nth-child(1),.hero-stats div:nth-child(2){border-bottom:1px solid var(--line-soft)}
+  }
+  @media (prefers-reduced-motion:reduce){.rail{transition:none}}
+  :focus-visible{outline:2.5px solid var(--blue);outline-offset:2px;border-radius:3px}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="mark" aria-hidden="true"></span>
+  <span class="name">AI-Work360 Architecture</span>
+  <button class="menu-btn" id="menuBtn" aria-label="Open contents">☰ Contents</button>
+</div>
+<div class="scrim" id="scrim"></div>
+
+<div class="shell">
+  <!-- ===================== SIDEBAR ===================== -->
+  <aside class="rail" id="rail">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <span>
+        <span class="name">AI-Work360</span><br>
+        <span class="sub">Monolith → µServices</span>
+      </span>
+    </div>
+    <nav class="toc" id="toc" aria-label="Table of contents">
+      <a href="#summary"><span class="n">00</span><span>Executive summary</span></a>
+      <a href="#current"><span class="n">01</span><span>Current state analysis</span></a>
+      <a href="#target"><span class="n">02</span><span>Target architecture</span></a>
+      <a href="#decompose"><span class="n">03</span><span>Service decomposition</span></a>
+      <a href="#tenancy"><span class="n">04</span><span>Multi-tenancy strategy</span></a>
+      <a href="#data"><span class="n">05</span><span>Data architecture</span></a>
+      <a href="#comms"><span class="n">06</span><span>Inter-service communication</span></a>
+      <a href="#components"><span class="n">07</span><span>Core platform components</span></a>
+      <a href="#security"><span class="n">08</span><span>Security architecture</span></a>
+      <a href="#ha"><span class="n">09</span><span>Availability &amp; the "nines"</span></a>
+      <a href="#envs"><span class="n">10</span><span>Environments</span></a>
+      <a href="#cicd"><span class="n">11</span><span>Blue-green delivery</span></a>
+      <a href="#observability"><span class="n">12</span><span>Observability &amp; SLOs</span></a>
+      <a href="#migration"><span class="n">13</span><span>Migration roadmap</span></a>
+      <a href="#talking"><span class="n">14</span><span>Interview talking points</span></a>
+    </nav>
+    <div class="rail-meta">
+      AI-Work360-Services<br>
+      Java 17 · Spring Boot 2.7.18<br>
+      41 modules · 2 WARs · MySQL<br>
+      Multi-tenant (schema-per-tenant)
+    </div>
+  </aside>
+
+  <!-- ===================== MAIN ===================== -->
+  <main class="main">
+  <div class="wrap">
+
+    <!-- HERO -->
+    <header class="hero" id="top">
+      <div class="eyebrow">Architecture brief · staff-level reference · <b>interview prep</b></div>
+      <h1>From a multi-tenant <span class="arrow">monolith</span><br>to <span class="ms">microservices</span>.</h1>
+      <p class="lede">A decomposition plan for <strong>AI-Work360</strong> — a 41-module Spring Boot modular monolith serving a multi-tenant, schema-per-tenant SaaS — re-platformed onto a microservices estate with high availability and zero-downtime blue-green delivery. Written to be defended, not just admired.</p>
+      <div class="hero-stats">
+        <div><div class="k b">41</div><div class="l">Modules today</div></div>
+        <div><div class="k g">~13</div><div class="l">Target services</div></div>
+        <div><div class="k a">4</div><div class="l">Environments</div></div>
+        <div><div class="k">0s</div><div class="l">Deploy downtime</div></div>
+      </div>
+    </header>
+
+    <!-- 00 SUMMARY -->
+    <section id="summary">
+      <hr class="bg-rule">
+      <div class="sec-head" style="margin-top:30px"><span class="num">00</span><h2>Executive summary</h2></div>
+      <p class="sec-intro">The goal is not "microservices for their own sake." It is to let independent teams ship parts of AI-Work360 independently, isolate failure, and scale hot paths (appointments, payroll, comms) without redeploying the world — while never breaking the tenant-isolation guarantees the business already depends on.</p>
+
+      <h3>What we're keeping</h3>
+      <ul>
+        <li><strong>Schema-per-tenant isolation.</strong> The strongest tenant guarantee you have; it survives the migration intact and propagates across service boundaries.</li>
+        <li><strong>Existing module boundaries.</strong> Feature JARs already cannot import each other — they only depend on <code>model</code>, <code>common-utils</code>, <code>common-services</code>. Those enforced boundaries are pre-drawn seams for extraction.</li>
+        <li><strong>The in-process event system.</strong> <code>PlatformStatsService</code> already emits <code>AppointmentCreatedEvent</code>, <code>InvoiceGeneratedEvent</code>, <code>PayrollProcessedEvent</code> and friends. That bus becomes the Kafka backbone — you're already event-shaped.</li>
+      </ul>
+
+      <h3>What we're changing</h3>
+      <ul>
+        <li>Two shared-deployment WARs (<code>gz-api</code>, <code>gzadmin</code>) become ~13 independently deployable services grouped by bounded context.</li>
+        <li>One shared MySQL becomes database-per-service, reached through the strangler-fig pattern and a transactional outbox.</li>
+        <li>RAM-resident Quartz scheduling, ThreadLocal tenant context, and hand-rolled SQL gain distributed-systems discipline (clustered scheduling, context propagation, expand/contract migrations).</li>
+      </ul>
+
+      <div class="note warn">
+        <span class="tag">Reality check up front</span>
+        <p>You asked for <strong>99.99999% (seven nines)</strong> availability. That is <strong>~3.16 seconds of downtime per year</strong> — below the resolution of most health checks and DNS TTLs, and beyond what any individual managed service will give you contractually. Section&nbsp;09 walks the math and recommends a defensible target of <strong>four-to-five nines</strong>. Knowing why seven nines is the wrong ask is itself an interview signal.</p>
+      </div>
+    </section>
+
+    <!-- 01 CURRENT STATE -->
+    <section id="current">
+      <div class="sec-head"><span class="num">01</span><h2>Current state analysis</h2></div>
+      <p class="sec-intro">A modular monolith is not a failure mode — it's a sensible starting point, and this one is unusually well-factored. The job is to read its seams and its hazards honestly.</p>
+
+      <div class="diagram">
+        <div class="cap">Today — two WARs over one MySQL, one Redis, one in-JVM scheduler</div>
+        <pre class="mermaid">
+flowchart TB
+  clients["Customers · Admin · Device agents"]
+  subgraph mono["AI-Work360 modular monolith"]
+    api["gz-api WAR<br/>customer REST · GeminiAiService"]
+    admin["gzadmin WAR<br/>admin API · Quartz jobs · stats"]
+    shared["model · common-utils · common-services<br/>TenantContext (ThreadLocal)"]
+    feats["32 feature JARs<br/>user · shift · payroll · invoice · med · asset · ..."]
+    api --- shared
+    admin --- shared
+    feats --- shared
+  end
+  db[("MySQL · schema-per-tenant<br/>platform360 + WORK360_*")]
+  redis[("Redis / Lettuce")]
+  ext["AWS S3·SNS·SES · Gemini · ESSL devices"]
+  clients --> mono
+  mono --> db
+  mono --> redis
+  mono --> ext
+        </pre>
+      </div>
+
+      <h3>Genuine strengths (your migration starts ahead)</h3>
+      <ul>
+        <li><strong>Enforced acyclic boundaries.</strong> "Feature JARs MUST NOT import each other" is rare discipline. It means business logic is already partitioned by domain — the hard cultural work of drawing boundaries is mostly done.</li>
+        <li><strong>Tenant routing is centralized.</strong> <code>MultitenantDataSource</code> + <code>TenantContext</code> means tenancy is a cross-cutting concern in one place, not smeared through every query.</li>
+        <li><strong>Already event-driven internally.</strong> The <code>PlatformStats</code> domain events are the externalizable async contract you'd otherwise have to invent.</li>
+        <li><strong>Two modules already stand alone.</strong> <code>gz-biometric</code> and <code>device-setup-agent</code> are separate Spring Boot apps. They are services already — extract them first as low-risk wins.</li>
+      </ul>
+
+      <h3>Hazards to fix in flight</h3>
+      <div class="scroll"><table>
+        <thead><tr><th>Finding</th><th>Why it bites under microservices</th><th>Action</th></tr></thead>
+        <tbody>
+          <tr><td>Null tenant key silently routes to <code>platform360</code></td><td>Cross-service calls multiply the chances of an unset context — a silent data leak becomes a fleet-wide one</td><td><span class="pill r">fail-closed</span> Throw on missing tenant; never default-route</td></tr>
+          <tr><td><code>TenantContext</code> is a ThreadLocal</td><td>Lost across async hops, thread pools, Kafka consumers, reactive gateways</td><td><span class="pill b">propagate</span> Carry tenant in headers + OTel baggage + message metadata</td></tr>
+          <tr><td>Quartz <code>RAMJobStore</code></td><td>Jobs vanish on restart and double-fire across replicas</td><td><span class="pill b">cluster</span> Clustered JDBC store / ShedLock / dedicated scheduler service</td></tr>
+          <tr><td>No migration framework (raw idempotent SQL)</td><td>Blue-green needs backward-compatible, versioned schema change per service</td><td><span class="pill a">introduce</span> Liquibase/Flyway + expand-contract discipline</td></tr>
+          <tr><td>Hardcoded <code>gzadmin</code> signing key in source</td><td>Secret sprawl across many service repos is unmanageable and a breach risk</td><td><span class="pill r">vault</span> Move all secrets to Vault / AWS Secrets Manager; rotate</td></tr>
+          <tr><td>Authorities loaded from JWT <code>scopes</code>, not DB</td><td>Convenient and fast — but revocation lag grows with service count</td><td><span class="pill n">keep + bound</span> Short TTLs, gateway-side validation, deny-list cache</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <!-- 02 TARGET -->
+    <section id="target">
+      <div class="sec-head"><span class="num">02</span><h2>Target architecture</h2></div>
+      <p class="sec-intro">A layered estate: edge and gateway, a mesh of domain services, an async event backbone, and a platform layer (identity, config, observability) that every service leans on. Tenancy threads through all of it.</p>
+
+      <div class="diagram">
+        <div class="cap">Target — gateway, domain services, event backbone, platform plane</div>
+        <pre class="mermaid">
+flowchart TB
+  users["Customers · Admin · Public (careers/payments) · Device agents"]
+  cdn["CDN / WAF"]
+  gw["API Gateway<br/>Spring Cloud Gateway<br/>JWT validate · tenant inject · rate limit"]
+  users --> cdn --> gw
+
+  subgraph mesh["Service mesh (Istio · mTLS · traffic shifting)"]
+    direction LR
+    idn["Identity &amp; Access"]
+    wf["Workforce"]
+    pay["Payroll &amp; Tax"]
+    comm["Communications"]
+    bill["Commerce &amp; Billing"]
+    care["Healthcare &amp; Appts"]
+    more["+ Asset · Fleet · Visitor · Careers · Biometric · Audit/Stats"]
+  end
+  gw --> mesh
+
+  bus(["Kafka event backbone · outbox · tenant in headers"])
+  mesh <--> bus
+
+  subgraph data["Database-per-service"]
+    d1[("idn db")]
+    d2[("wf db")]
+    d3[("billing db")]
+    d4[("...")]
+  end
+  mesh --> data
+  redis[("Redis cluster<br/>tenant-keyed cache")]
+  mesh --> redis
+
+  subgraph plat["Platform plane"]
+    cfg["Config server / Vault"]
+    obs["OTel · Prometheus · Grafana · Loki · Jaeger"]
+    sch["Scheduler service (clustered)"]
+  end
+  mesh -.-> plat
+        </pre>
+      </div>
+
+      <p>Read it in four bands. <strong>Edge</strong> (CDN/WAF → gateway) is the only public surface and the single place JWTs are validated and tenant identity is stamped onto the request. <strong>Domain services</strong> live inside a mesh that gives them mTLS, retries, and — critically for your zero-downtime ask — traffic shifting. <strong>The event backbone</strong> carries the domain events you already emit, now durable and cross-service. <strong>The platform plane</strong> (config, secrets, observability, scheduling) is shared infrastructure no domain team re-implements.</p>
+    </section>
+
+    <!-- 03 DECOMPOSITION -->
+    <section id="decompose">
+      <div class="sec-head"><span class="num">03</span><h2>Service decomposition</h2></div>
+      <p class="sec-intro">Boundaries follow business capabilities (DDD bounded contexts), not the 32 JARs one-for-one. One-JAR-one-service is the nano-service trap: it maximizes network calls and distributed transactions while minimizing the independence you were buying.</p>
+
+      <div class="note green">
+        <span class="tag">Sizing heuristic</span>
+        <p>A service should own a <strong>bounded context with its own data and its own deploy cadence</strong>, be ownable by a single team (Conway's law — design the org you want), and rarely need a synchronous call to a sibling to answer its core queries. If two "services" always change together and always call each other, they are one service.</p>
+      </div>
+
+      <div class="diagram">
+        <div class="cap">Mapping 32 feature JARs onto ~13 bounded contexts</div>
+        <pre class="mermaid">
+flowchart LR
+  subgraph IAM["Identity &amp; Access"]
+    A1[user] --- A2[kye]
+  end
+  subgraph WF["Workforce"]
+    B1[shift] --- B2[roster] --- B3[duty] --- B4[unit] --- B5[post] --- B6[ppoint]
+  end
+  subgraph LV["Leave &amp; Time-off"]
+    C1[leave] --- C2[timeoff]
+  end
+  subgraph PR["Payroll &amp; Tax"]
+    D1[payroll] --- D2[income-tax] --- D3[contract]
+  end
+  subgraph CM["Communications"]
+    E1[communication] --- E2[notification] --- E3[alerts] --- E4[campaign] --- E5[poll]
+  end
+  subgraph BL["Commerce &amp; Billing"]
+    F1[products] --- F2[sales] --- F3[invoice] --- F4[payment] --- F5[credit-management]
+  end
+  subgraph HC["Healthcare &amp; Appointments"]
+    G1[med] --- G2[booking-system] --- G3[GeminiAiService]
+  end
+  subgraph OPS["Asset · Fleet · Visitor"]
+    H1[asset] --- H2[vehicle] --- H3[visitor] --- H4[incident-management]
+  end
+  subgraph PUB["Careers · Static · Settings"]
+    I1[careers] --- I2[static-page] --- I3[system-settings]
+  end
+  subgraph DEV["Biometric &amp; Devices"]
+    J1[gz-biometric] --- J2[device-setup-agent]
+  end
+  subgraph AUD["Audit &amp; Platform Stats"]
+    K1[audit] --- K2[PlatformStatsService]
+  end
+        </pre>
+      </div>
+
+      <h3>Service catalog</h3>
+      <div class="cards">
+        <div class="card"><h4>Identity &amp; Access</h4><div class="src">user · kye · token issuance</div><p>Auth, users, KYE, JWT minting. The one service every other trusts.</p></div>
+        <div class="card"><h4>Tenant &amp; Platform</h4><div class="src">platform360 · provisioning</div><p>Owns <code>T_TENANT</code>, onboarding, the tenant registry every service reads.</p></div>
+        <div class="card"><h4>Workforce</h4><div class="src">shift · roster · duty · unit · post · ppoint</div><p>Scheduling and on-ground deployment — a hot, high-volume context.</p></div>
+        <div class="card"><h4>Leave &amp; Time-off</h4><div class="src">leave · timeoff</div><p>Approval workflows; reads workforce, writes payroll signals.</p></div>
+        <div class="card"><h4>Payroll &amp; Tax</h4><div class="src">payroll · income-tax · contract</div><p>Batch-heavy, correctness-critical. Strong consistency within, async out.</p></div>
+        <div class="card"><h4>Communications</h4><div class="src">communication · notification · alerts · campaign · poll</div><p>Fan-out over SNS/SES. Pure event consumer — ideal first async extraction.</p></div>
+        <div class="card"><h4>Commerce &amp; Billing</h4><div class="src">products · sales · invoice · payment · credit-management</div><p>Money. Razorpay/payment callbacks, invoicing, credit. Saga-coordinated.</p></div>
+        <div class="card"><h4>Healthcare &amp; Appointments</h4><div class="src">med · booking-system · Gemini AI</div><p>Public appointment endpoints + audio transcription. Spiky, isolatable.</p></div>
+        <div class="card"><h4>Asset · Fleet · Visitor</h4><div class="src">asset · vehicle · visitor · incident</div><p>Lower-traffic operational contexts; can share a service initially.</p></div>
+        <div class="card"><h4>Careers &amp; Public</h4><div class="src">careers · static-page · system-settings</div><p>Public, read-mostly, cacheable at the edge. Easy, safe early extraction.</p></div>
+        <div class="card"><h4>Biometric &amp; Devices</h4><div class="src">gz-biometric · device-setup-agent</div><p>Already standalone apps. Lowest-risk extraction — do these first.</p></div>
+        <div class="card"><h4>Audit &amp; Stats</h4><div class="src">audit · PlatformStatsService</div><p>Consumes the whole event stream; writes read-models for dashboards.</p></div>
+        <div class="card"><h4>Notification gateway</h4><div class="src">aws-utils (S3/SNS/SES)</div><p>Wraps AWS so one place owns retries, rate limits, and provider swaps.</p></div>
+      </div>
+
+      <div class="note">
+        <span class="tag">Don't over-cut</span>
+        <p>Thirteen is a target, not a vow. Start by extracting the obvious isolated contexts and leave <em>Asset / Fleet / Visitor</em> co-located until traffic or team ownership justifies splitting. Splitting later is cheap; merging chatty nano-services back together is expensive and embarrassing.</p>
+      </div>
+    </section>
+
+    <!-- 04 TENANCY -->
+    <section id="tenancy">
+      <div class="sec-head"><span class="num">04</span><h2>Multi-tenancy strategy</h2></div>
+      <p class="sec-intro">This is the hardest and most important part of the migration. Today tenancy is a ThreadLocal in one JVM. Distributed, it has to travel — through HTTP hops, message queues, thread pools, and caches — and must <em>fail closed</em> when it doesn't.</p>
+
+      <h3>Context propagation — end to end</h3>
+      <div class="diagram">
+        <div class="cap">Tenant identity flows from edge to data, sync and async</div>
+        <pre class="mermaid">
+sequenceDiagram
+  participant C as Client
+  participant G as Gateway
+  participant S1 as Appointments svc
+  participant K as Kafka
+  participant S2 as Billing svc
+  participant DB as Tenant schema
+  C->>G: request + JWT (sub = tenantId/username)
+  G->>G: validate JWT · extract tenantId
+  G->>S1: forward + X-TenantID header + trace baggage
+  S1->>S1: filter sets TenantContext (try/finally)
+  S1->>DB: route to WORK360_{tenantId}
+  S1->>K: publish AppointmentCreated (tenantId in header)
+  K->>S2: deliver
+  S2->>S2: read header → set TenantContext → clear in finally
+  S2->>DB: route to same tenant schema
+        </pre>
+      </div>
+
+      <ul>
+        <li><strong>Edge is the source of truth.</strong> The gateway validates the JWT and derives <code>tenantId</code> from the <code>sub</code> claim (<code>{tenantId}/{username}</code>) or <code>X-TenantID</code>. Downstream services <em>trust</em> the propagated tenant (inside mTLS) but never re-derive it from client input.</li>
+        <li><strong>Sync hops carry a header.</strong> A servlet/WebFlux filter in every service reads <code>X-TenantID</code>, sets <code>TenantContext</code>, and — non-negotiably — clears it in <code>finally</code> (your existing rule, now enforced fleet-wide via a shared starter library).</li>
+        <li><strong>Async hops carry message metadata.</strong> Kafka records put <code>tenantId</code> in a header; a consumer interceptor sets context before the listener runs and clears after. Without this, your event consumers silently fall back to <code>platform360</code>.</li>
+        <li><strong>Tracing carries baggage.</strong> OpenTelemetry baggage propagates <code>tenant.id</code> so every span, log line, and metric can be sliced per tenant — essential for "tenant 4471 is slow" debugging.</li>
+      </ul>
+
+      <h3>Where the tenant data lives</h3>
+      <p>Schema-per-tenant is preserved, but now <em>each service owns its tenants' schemas for its data</em>. Workforce owns <code>WORK360_{t}.T_SHIFT*</code>; Billing owns <code>WORK360_{t}.T_INVOICE*</code> — in separate physical databases. <code>MultitenantDataSource</code> becomes a reusable starter every service embeds.</p>
+
+      <div class="note warn">
+        <span class="tag">The connection-pool math interviewers love</span>
+        <p>Schema-per-tenant with a pool-per-tenant explodes: <code>services × tenants × pool-size</code> connections. With 13 services, 500 tenants, and a 10-connection pool that's 65,000 connections — your MySQL falls over long before that. Mitigations: a <strong>shared pool per service with dynamic schema switching</strong> (your current model — keep it), <strong>connection multiplexing</strong> (ProxySQL / RDS Proxy), tenant <strong>sharding</strong> across DB instances, and lazily-created, capped, idle-evicted per-tenant pools only where isolation demands it.</p>
+      </div>
+
+      <div class="note risk">
+        <span class="tag">Fix before you scale out</span>
+        <p>The documented behavior — <em>"null key → falls to platform360 (silent data leak)"</em> — is acceptable risk in one JVM and unacceptable across thirteen services. Make missing tenant a hard error at the framework layer. A loud 500 is infinitely better than tenant A reading tenant B's payroll.</p>
+      </div>
+    </section>
+
+    <!-- 05 DATA -->
+    <section id="data">
+      <div class="sec-head"><span class="num">05</span><h2>Data architecture</h2></div>
+      <p class="sec-intro">Database-per-service is what makes services independently deployable. It also deletes your ability to <code>JOIN</code> across domains and to wrap a multi-domain change in one transaction. Those losses are paid back with sagas, an outbox, and read models.</p>
+
+      <h3>Ownership &amp; the no-shared-tables rule</h3>
+      <p>Each service owns its tables and is the only writer. Other services get that data through APIs or events — never by reaching into a sibling's schema. This is the single rule that, if broken, quietly turns your microservices back into a distributed monolith.</p>
+
+      <h3>Reliable events: the transactional outbox</h3>
+      <p>You can't atomically "write the DB and publish to Kafka." The outbox pattern solves it, and it fits your raw-JDBC world perfectly: in the <em>same</em> JDBC transaction that writes business data, insert a row into <code>T_OUTBOX</code>. A relay (or Debezium CDC reading the binlog) publishes those rows to Kafka and marks them sent. No event is ever lost or phantom-published.</p>
+      <div class="diagram">
+        <div class="cap">Outbox — atomic write, at-least-once publish</div>
+        <pre class="mermaid">
+flowchart LR
+  svc["Service handler"] -->|one JDBC tx| db[("Business tables<br/>+ T_OUTBOX")]
+  relay["Outbox relay / Debezium CDC"] -->|poll/binlog| db
+  relay -->|publish| k(["Kafka"])
+  k --> consumers["Other services · Audit · Stats"]
+        </pre>
+      </div>
+
+      <h3>Distributed transactions: sagas, not 2PC</h3>
+      <p>Two-phase commit across services is a latency and availability anti-pattern. Use sagas — a sequence of local transactions, each emitting an event, with compensating actions on failure. Your appointment-to-invoice flow is the canonical example.</p>
+      <div class="diagram">
+        <div class="cap">Choreographed saga — book appointment → take payment → issue invoice</div>
+        <pre class="mermaid">
+sequenceDiagram
+  participant H as Healthcare
+  participant P as Payment
+  participant B as Billing
+  H->>H: create appointment (PENDING)
+  H-->>P: AppointmentCreated
+  P->>P: capture payment
+  alt payment ok
+    P-->>B: PaymentCaptured
+    B->>B: generate invoice
+    B-->>H: InvoiceIssued
+    H->>H: appointment CONFIRMED
+  else payment failed
+    P-->>H: PaymentFailed (compensate)
+    H->>H: appointment CANCELLED
+  end
+        </pre>
+      </div>
+      <p>Choreography (services react to events) suits simple flows; once a saga spans 4+ steps with branching, switch to an <strong>orchestrator</strong> service that holds the state machine — easier to reason about, monitor, and recover.</p>
+
+      <h3>Cross-service reads</h3>
+      <ul>
+        <li><strong>API composition</strong> for live, low-fan-out joins (gateway/BFF calls 2–3 services and stitches).</li>
+        <li><strong>CQRS read models</strong> for dashboards and reports: a service subscribes to events and maintains a denormalized, query-optimized view — your <code>PlatformStats</code> read models are exactly this.</li>
+        <li><strong>Reference-data replication</strong> for small, slow-changing lookups (tenant config, product catalog) cached locally and refreshed on events.</li>
+      </ul>
+
+      <div class="note warn">
+        <span class="tag">Migration mechanic</span>
+        <p>During the strangler phase the new service and the monolith both need the data. <strong>Debezium CDC</strong> on the MySQL binlog streams changes into the new service's database, keeping them in sync until you flip writes over — no big-bang data migration, no extended freeze.</p>
+      </div>
+    </section>
+
+    <!-- 06 COMMS -->
+    <section id="comms">
+      <div class="sec-head"><span class="num">06</span><h2>Inter-service communication</h2></div>
+      <p class="sec-intro">Two protocols, two jobs. <strong>REST/JSON lives only at the public edge</strong> (clients ↔ gateway). <strong>East-west traffic between services is gRPC</strong> for synchronous calls and <strong>Kafka</strong> for asynchronous events. Default to async; reach for a sync gRPC call only when the caller truly cannot proceed without an immediate answer — every sync dependency is a multiplier <em>against</em> your availability target (Section 09).</p>
+      <div class="scroll"><table>
+        <thead><tr><th>Style</th><th>Use it for</th><th>Mechanism</th><th>Failure handling</th></tr></thead>
+        <tbody>
+          <tr><td><span class="pill g">Async event</span></td><td>State changes others care about; fan-out; anything tolerant of eventual consistency</td><td class="mono-cell">Kafka + outbox</td><td>Retry, DLQ, replay</td></tr>
+          <tr><td><span class="pill b">Sync (east-west)</span></td><td>Read-now queries, user-blocking validation between services</td><td class="mono-cell">gRPC over mesh (mTLS)</td><td>Deadline, retry, circuit breaker, fallback</td></tr>
+          <tr><td><span class="pill n">Edge (north-south)</span></td><td>Browser / mobile / public callbacks</td><td class="mono-cell">REST/JSON at gateway</td><td>Gateway translates REST → gRPC</td></tr>
+          <tr><td><span class="pill n">Composition</span></td><td>Aggregating a view from few services</td><td class="mono-cell">BFF / gateway</td><td>Partial response + degrade</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>Why gRPC for service-to-service</h3>
+      <ul>
+        <li><strong>Contracts, not conventions.</strong> Protobuf <code>.proto</code> files are the source-of-truth API contract. Codegen produces strongly-typed Java stubs — no hand-written DTOs drifting out of sync, and contract tests catch breaking changes before deploy.</li>
+        <li><strong>Faster, denser wire.</strong> Binary protobuf over HTTP/2 with multiplexing and header compression — meaningfully lower latency and payload size than JSON-over-HTTP/1.1 for the chatty internal paths (e.g. Billing asking Identity to resolve a user).</li>
+        <li><strong>Streaming &amp; deadlines built in.</strong> First-class client/server/bidi streaming and per-call deadlines map cleanly onto Resilience4j time limiters and the mesh's retry budgets.</li>
+        <li><strong>Keep tenancy on the wire.</strong> Tenant identity rides as gRPC <strong>metadata</strong> (the gRPC equivalent of the <code>X-TenantID</code> header); a server interceptor sets <code>TenantContext</code> and clears it in <code>finally</code> — same rule as Section 04, different transport.</li>
+      </ul>
+      <div class="note">
+        <span class="tag">Edge stays REST</span>
+        <p>Browsers, your mobile clients, and public callbacks (careers, Razorpay/payment webhooks, eSSL sync) keep speaking REST/JSON — gRPC isn't browser-native and you don't want to break existing client contracts. The <strong>gateway is the translation boundary</strong>: REST/JSON inbound, gRPC onward to services. This also means your migration doesn't force a client rewrite.</p>
+      </div>
+
+      <h3>Async: lift your events onto Kafka</h3>
+      <div class="note green">
+        <span class="tag">You're already here</span>
+        <p>Move your existing in-process domain events straight onto Kafka topics: <code>appointment.created</code>, <code>duty.started</code> / <code>duty.ended</code>, <code>invoice.generated</code>, <code>payroll.processed</code>, <code>user.active-status-changed</code>. The <code>PlatformStatsEventListener</code> becomes a Kafka consumer; <code>NoOpPlatformStatsService</code> stays the graceful fallback when the stats path is degraded — don't throw, just drop the metric. Encode event payloads with protobuf/Avro in a schema registry so the async contracts get the same compatibility guarantees as your gRPC ones.</p>
+      </div>
+
+      <div class="diagram">
+        <div class="cap">Two transports — gRPC east-west, Kafka async, REST only at the edge</div>
+        <pre class="mermaid">
+flowchart TB
+  client["Browser · mobile · public callbacks"]
+  gw["API Gateway<br/>REST/JSON in → gRPC out"]
+  client -->|REST/JSON| gw
+  subgraph mesh["Mesh (mTLS)"]
+    s1["Healthcare"]
+    s2["Identity"]
+    s3["Billing"]
+  end
+  gw -->|gRPC| s1
+  s1 -->|gRPC sync call| s2
+  bus(["Kafka · protobuf/Avro + schema registry"])
+  s1 -->|publish async| bus
+  bus -->|subscribe| s3
+  bus -->|subscribe| stats["Audit / Stats"]
+        </pre>
+      </div>
+    </section>
+
+    <!-- 07 COMPONENTS -->
+    <section id="components">
+      <div class="sec-head"><span class="num">07</span><h2>Core platform components</h2></div>
+      <p class="sec-intro">The "all the components of microservices" checklist — mapped to concrete choices that fit a Spring Boot + AWS shop, and to what you already run.</p>
+      <div class="scroll"><table>
+        <thead><tr><th>Capability</th><th>Choice</th><th>Notes / fit with today</th></tr></thead>
+        <tbody>
+          <tr><td>API Gateway</td><td class="mono-cell">Spring Cloud Gateway</td><td>JWT validation, tenant injection, rate limiting. REST/JSON inbound → gRPC onward. Your <code>permitAll</code> whitelist becomes gateway route policy.</td></tr>
+          <tr><td>Sync RPC (east-west)</td><td class="mono-cell">gRPC + protobuf</td><td>Strongly-typed contracts, HTTP/2, per-call deadlines. Tenant rides as gRPC metadata; runs over mesh mTLS.</td></tr>
+          <tr><td>Service discovery</td><td class="mono-cell">Kubernetes DNS</td><td>Native on EKS; drop Eureka unless running outside k8s.</td></tr>
+          <tr><td>Config &amp; secrets</td><td class="mono-cell">ConfigMaps + Vault / Secrets Mgr</td><td>Kills the hardcoded signing key; enables per-env config and rotation.</td></tr>
+          <tr><td>Service mesh</td><td class="mono-cell">Istio</td><td>mTLS between services, retries, and the traffic-shifting that powers blue-green &amp; canary.</td></tr>
+          <tr><td>Resilience</td><td class="mono-cell">Resilience4j</td><td>Circuit breakers, bulkheads, rate limiters, time limiters per dependency.</td></tr>
+          <tr><td>Async backbone</td><td class="mono-cell">Kafka (MSK) + Schema Registry</td><td>RF≥3, multi-AZ. Carries your existing domain events + outbox; protobuf/Avro schemas with compatibility checks.</td></tr>
+          <tr><td>Distributed cache</td><td class="mono-cell">Redis (ElastiCache, clustered)</td><td>Keep <code>tenantKeyGenerator</code> — every <code>@Cacheable</code> stays tenant-scoped.</td></tr>
+          <tr><td>Scheduling</td><td class="mono-cell">Scheduler svc · ShedLock · k8s CronJob</td><td>Replaces RAM Quartz; single-fire across replicas via distributed lock.</td></tr>
+          <tr><td>Orchestration</td><td class="mono-cell">Kubernetes (EKS)</td><td>HPA autoscaling, liveness/readiness probes, self-healing, rollouts.</td></tr>
+          <tr><td>CI/CD</td><td class="mono-cell">CodeBuild/Jenkins → ArgoCD (GitOps)</td><td>Build on what you have; add GitOps for declarative, auditable deploys.</td></tr>
+          <tr><td>Observability</td><td class="mono-cell">OTel · Prometheus · Grafana · Loki · Jaeger</td><td>You already expose Actuator/Prometheus — extend, don't replace.</td></tr>
+          <tr><td>Container registry</td><td class="mono-cell">ECR</td><td>Immutable, signed images promoted across environments.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <!-- 08 SECURITY -->
+    <section id="security">
+      <div class="sec-head"><span class="num">08</span><h2>Security architecture</h2></div>
+      <p class="sec-intro">Authenticate once at the edge, authorize everywhere, encrypt in transit between every hop, and centralize secrets. Defense in depth, with tenant isolation as a first-class invariant.</p>
+      <ul>
+        <li><strong>Edge authentication.</strong> The gateway is the only place that validates the customer JWT (<code>SIGNING_KEY_V2</code>, HMAC-SHA256). Beyond it, services trust the propagated identity inside the mesh.</li>
+        <li><strong>Service-to-service.</strong> Istio mTLS gives mutual auth and encryption on every gRPC hop between pods — no plaintext east-west traffic, no "trusted network" assumption.</li>
+        <li><strong>Authorization.</strong> Keep authorities in the JWT <code>scopes</code> claim for speed, but bound the blast radius: short token TTLs, a gateway-checked revocation/deny-list in Redis, and step-up auth for sensitive ops (payroll runs, payment config).</li>
+        <li><strong>Secrets.</strong> Every secret — signing keys, DB creds, <code>gemini.api.key</code>, ESSL device defaults (<code>admin/000000</code> — change these), Razorpay keys — moves to Vault/Secrets Manager with rotation. Nothing in source, nothing in a ConfigMap.</li>
+        <li><strong>Public surface discipline.</strong> Your large <code>gzadmin</code> <code>permitAll</code> set (careers, external appointments, payment callbacks, eSSL sync) becomes explicit, individually-rate-limited gateway routes — unauthenticated does not mean unprotected. Payment callbacks must verify provider signatures (Razorpay webhook signature), not just be open.</li>
+        <li><strong>Tenant isolation as security.</strong> The fail-closed tenant check from Section 04 is a security control, not just correctness. Add automated tests that assert a request for tenant A can never read tenant B.</li>
+      </ul>
+    </section>
+
+    <!-- 09 HA -->
+    <section id="ha">
+      <div class="sec-head"><span class="num">09</span><h2>Availability &amp; the "nines"</h2></div>
+      <p class="sec-intro">The honest section. Let's translate "99.99999%" into time, show why distribution can <em>lower</em> availability, and land on a target you can actually defend.</p>
+
+      <h3>What each nine costs you, in real time</h3>
+      <div class="scroll"><table>
+        <thead><tr><th>Availability</th><th>Downtime / year</th><th>Downtime / month</th><th>Realistic?</th></tr></thead>
+        <tbody>
+          <tr><td class="mono-cell">99% — two nines</td><td>3.65 days</td><td>7.2 hours</td><td><span class="pill n">trivial</span></td></tr>
+          <tr><td class="mono-cell">99.9% — three nines</td><td>8.77 hours</td><td>43.8 min</td><td><span class="pill g">routine</span></td></tr>
+          <tr><td class="mono-cell">99.99% — four nines</td><td>52.6 min</td><td>4.4 min</td><td><span class="pill g">achievable</span></td></tr>
+          <tr><td class="mono-cell">99.999% — five nines</td><td>5.26 min</td><td>26 sec</td><td><span class="pill a">hard &amp; costly</span></td></tr>
+          <tr><td class="mono-cell">99.9999% — six nines</td><td>31.5 sec</td><td>2.6 sec</td><td><span class="pill r">elite few</span></td></tr>
+          <tr><td class="mono-cell">99.99999% — seven nines</td><td><strong>3.16 sec</strong></td><td>0.26 sec</td><td><span class="pill r">not real</span></td></tr>
+        </tbody>
+      </table></div>
+
+      <div class="note risk">
+        <span class="tag">Why seven nines isn't a real target</span>
+        <p>3.16 seconds/year is shorter than a single pod restart, a DNS failover, a JVM GC pause under load, or a Kafka partition rebalance. No cloud provider offers a seven-nines SLA on any building block you'd use (EKS, RDS, ALB sit at 99.9–99.99%). You cannot build a system more available than the components it depends on without heroic, expensive redundancy — and even then your <em>measurement</em> can't resolve it. Quoting seven nines signals you haven't done the math; explaining this signals you have.</p>
+      </div>
+
+      <h3>The math that makes interviewers smile</h3>
+      <p>Dependencies <strong>in series multiply</strong>. If a request touches 5 services each at 99.9%, the path availability is <code>0.999⁵ ≈ 99.5%</code> — <em>worse</em> than any single service. Microservices can <em>reduce</em> availability unless you counter it. Two levers fight back:</p>
+      <ul>
+        <li><strong>Redundancy in parallel adds nines.</strong> Two independent instances each at 99% give <code>1 − (0.01 × 0.01) = 99.99%</code>. Redundancy at every layer (instances, AZs, regions) is how you climb.</li>
+        <li><strong>Async + graceful degradation removes services from the critical path.</strong> If comms, stats, and audit are event-driven, their downtime doesn't fail the user request — it just delays a side effect. Shrinking the synchronous path is the highest-leverage availability move you have.</li>
+      </ul>
+
+      <h3>Patterns to get to four-to-five nines</h3>
+      <ul>
+        <li><strong>Eliminate single points of failure.</strong> Multi-AZ everything first; multi-region (active-passive, then active-active for the truly critical paths) for the top nines.</li>
+        <li><strong>Stateless services + autoscaling.</strong> HPA on CPU/latency/queue depth; N+1 (ideally N+2) capacity so one node loss never degrades service.</li>
+        <li><strong>Self-healing.</strong> k8s liveness/readiness probes restart and drain unhealthy pods automatically; readiness gates traffic during startup and migration.</li>
+        <li><strong>Bulkheads &amp; circuit breakers.</strong> Resilience4j stops a slow dependency from exhausting threads and cascading. Fail fast, fall back, isolate.</li>
+        <li><strong>Data-tier HA.</strong> Multi-AZ RDS/Aurora with automated failover, read replicas; Redis cluster/replicas; Kafka RF≥3 across AZs.</li>
+        <li><strong>Chaos engineering.</strong> Regular GameDays that kill AZs, inject latency, and sever dependencies — you don't have HA until you've proven it under failure.</li>
+        <li><strong>Error budgets.</strong> An SLO of 99.95% gives ~22 min/month of budget; spend it on shipping. This reframes "uptime" from absolute to a managed, negotiable resource.</li>
+      </ul>
+
+      <div class="note green">
+        <span class="tag">Recommendation</span>
+        <p>Target <strong>99.95% (≈22 min/month)</strong> for the platform as a whole and <strong>99.99%</strong> for the critical synchronous path (auth, appointments, payments). Push non-critical work (comms, stats, careers) async so it can fail without taking the request down. This is achievable on AWS, costs sane money, and is exactly the trade-off conversation a staff engineer is hired to have.</p>
+      </div>
+    </section>
+
+    <!-- 10 ENVS -->
+    <section id="envs">
+      <div class="sec-head"><span class="num">10</span><h2>Environments</h2></div>
+      <p class="sec-intro">Four promotion stages, one immutable artifact. You build a container image <em>once</em> and promote that exact image through the stages — config is injected per environment, code is never rebuilt between qa and prod.</p>
+      <div class="scroll"><table>
+        <thead><tr><th>Stage</th><th>Purpose</th><th>Data</th><th>Scale</th><th>Deploy trigger</th><th>Gate to next</th></tr></thead>
+        <tbody>
+          <tr><td><span class="pill b">dev</span></td><td>Feature integration</td><td>Synthetic / seeded tenants</td><td>1 replica</td><td>Auto on merge to <code>develop</code></td><td>Unit + contract tests green</td></tr>
+          <tr><td><span class="pill b">qa</span></td><td>Functional + integration testing</td><td>Anonymized subset</td><td>Reduced</td><td>Auto on merge to <code>release/*</code></td><td>TestNG/REST-Assured suite, QA sign-off</td></tr>
+          <tr><td><span class="pill a">preprod</span></td><td>Prod-like validation, perf, blue-green rehearsal</td><td>Prod-shaped, masked</td><td>Prod-like (smaller)</td><td>Manual promote</td><td>Load test, security scan, change approval</td></tr>
+          <tr><td><span class="pill g">production</span></td><td>Live traffic</td><td>Real tenant schemas</td><td>Full HA, multi-AZ</td><td>Manual, blue-green</td><td>—</td></tr>
+        </tbody>
+      </table></div>
+      <ul>
+        <li><strong>Config, not code, varies.</strong> Spring profiles + ConfigMaps/Vault per environment. Your existing <code>dev</code>/<code>local</code>/<code>test</code> profiles (with <code>NoOpLockService</code>, Redis off, scheduler off) extend cleanly to this model.</li>
+        <li><strong>Preprod earns its keep</strong> as the place you rehearse the production blue-green cutover and run expand-contract migrations against prod-shaped data — so production day has no surprises.</li>
+        <li><strong>Tenant isolation between environments is absolute.</strong> Never point a lower environment at a production tenant schema, even read-only.</li>
+      </ul>
+    </section>
+
+    <!-- 11 CICD -->
+    <section id="cicd">
+      <div class="sec-head"><span class="num">11</span><h2>Blue-green delivery (zero downtime)</h2></div>
+      <p class="sec-intro">Blue-green runs two identical production stacks. Blue serves live traffic; you deploy to the idle green, validate it in production conditions, then shift traffic. Rollback is a traffic flip, not a redeploy.</p>
+
+      <div class="diagram">
+        <div class="cap">Blue-green cutover via mesh/ALB traffic shift</div>
+        <pre class="mermaid">
+flowchart LR
+  lb["Gateway / ALB / Istio VirtualService"]
+  subgraph blue["BLUE — v1 (live)"]
+    b1["pods v1"]
+  end
+  subgraph green["GREEN — v2 (new)"]
+    g1["pods v2"]
+  end
+  lb -->|100% today| blue
+  lb -.->|0% → smoke → 100%| green
+  db[("Shared tenant DB<br/>backward-compatible schema")]
+  blue --> db
+  green --> db
+        </pre>
+      </div>
+
+      <h3>Cutover sequence</h3>
+      <ol>
+        <li>Deploy v2 to green; it boots, passes readiness probes, connects to the same database.</li>
+        <li>Run smoke + synthetic tests against green via a private route (no user traffic yet).</li>
+        <li>Shift traffic green: flip the ALB target group / Istio <code>VirtualService</code> weight. With a mesh you can ramp 5% → 25% → 100% (this is canary layered on top of blue-green).</li>
+        <li>Watch SLO dashboards and error budgets. On regression, flip back to blue instantly — v1 was never torn down.</li>
+        <li>After a soak period, blue becomes the new idle target for the next release.</li>
+      </ol>
+
+      <div class="note risk">
+        <span class="tag">The hard part: the database (this is where your "NO Flyway" rule bites)</span>
+        <p>During cutover, <strong>v1 and v2 run against the same database simultaneously</strong>. A breaking schema change (rename/drop a column v1 still reads) means there is no safe moment to switch. The answer is <strong>expand/contract (parallel change)</strong>, and it requires versioned, per-service migrations — which your current raw-idempotent-SQL approach doesn't give you. Introduce <strong>Liquibase or Flyway per service</strong>:</p>
+        <ul>
+          <li><strong>Expand:</strong> add the new column/table (nullable, additive only). Both v1 and v2 work.</li>
+          <li><strong>Migrate &amp; dual-write:</strong> v2 writes both old and new; backfill in the background.</li>
+          <li><strong>Contract:</strong> a <em>later</em> release — once no running version reads the old shape — removes it.</li>
+        </ul>
+        <p>Never expand and contract in the same deploy. This single discipline is what actually makes "no downtime while deploying" true rather than aspirational.</p>
+      </div>
+
+      <h3>Choosing the strategy per workload</h3>
+      <div class="scroll"><table>
+        <thead><tr><th>Strategy</th><th>Best for</th><th>Rollback</th><th>Cost</th></tr></thead>
+        <tbody>
+          <tr><td><span class="pill g">Blue-green</span></td><td>Stateless services needing instant, total rollback</td><td>Instant flip</td><td>2× capacity during cutover</td></tr>
+          <tr><td><span class="pill b">Canary</span></td><td>Risk-graduated rollout of user-facing changes</td><td>Drop the canary weight</td><td>Low extra capacity</td></tr>
+          <tr><td><span class="pill n">Rolling</span></td><td>Routine, low-risk internal services</td><td>Slow (roll back through)</td><td>Minimal</td></tr>
+        </tbody>
+      </table></div>
+      <p>In practice: blue-green for the platform release event, with mesh-driven canary weighting inside the green switch for the riskiest user-facing services. GitOps (ArgoCD) makes the desired weight declarative and the whole cutover auditable and revertible from git history.</p>
+    </section>
+
+    <!-- 12 OBSERVABILITY -->
+    <section id="observability">
+      <div class="sec-head"><span class="num">12</span><h2>Observability &amp; SLOs</h2></div>
+      <p class="sec-intro">You cannot operate thirteen services on log-tailing. Three pillars — metrics, logs, traces — all correlated by trace ID and sliced by tenant.</p>
+      <ul>
+        <li><strong>Metrics (Prometheus + Grafana).</strong> You already expose Actuator/Prometheus — keep it. Track the RED method (Rate, Errors, Duration) per service and per tenant, plus saturation (USE) on infra.</li>
+        <li><strong>Logs (structured JSON → Loki/ELK).</strong> Every line carries <code>traceId</code>, <code>tenantId</code>, service, and version. Searchable, correlatable, not free-text.</li>
+        <li><strong>Traces (OpenTelemetry → Jaeger/Tempo).</strong> Follow a request across the gateway, services, and Kafka. <code>tenant.id</code> rides as baggage so you can answer "why is tenant 4471 slow?" in one query.</li>
+        <li><strong>SLOs &amp; alerting.</strong> Define SLOs (e.g. p99 latency, success rate) per critical journey; alert on <em>error-budget burn rate</em>, not on every blip. Page humans only when the budget is genuinely at risk.</li>
+        <li><strong>Deployment markers.</strong> Annotate dashboards with each blue-green cutover so a regression is instantly tied to the release that caused it.</li>
+      </ul>
+    </section>
+
+    <!-- 13 MIGRATION -->
+    <section id="migration">
+      <div class="sec-head"><span class="num">13</span><h2>Migration roadmap</h2></div>
+      <p class="sec-intro">No big-bang rewrite. Use the <strong>strangler fig</strong>: put the gateway in front of the monolith, route slices to new services one at a time, and let the monolith shrink until it's gone. The business keeps shipping the whole time.</p>
+
+      <div class="diagram">
+        <div class="cap">Strangler fig — gateway fronts both; traffic migrates per route</div>
+        <pre class="mermaid">
+flowchart LR
+  c["Clients"] --> gw["API Gateway"]
+  gw -->|extracted routes| svc["New services"]
+  gw -->|everything else| mono["Shrinking monolith"]
+  svc <-->|anti-corruption layer| mono
+  mono -. CDC .-> svc
+        </pre>
+      </div>
+
+      <div class="phases">
+        <div class="phase">
+          <div class="ph">Phase 0 · Foundations</div>
+          <h4>Make the monolith deployable like a service</h4>
+          <p>Containerize both WARs, stand up EKS, put Spring Cloud Gateway in front, wire OTel/Prometheus/Loki, externalize config to Vault, and stand up Kafka. Nothing is extracted yet — but everything new lands here.</p>
+        </div>
+        <div class="phase">
+          <div class="ph">Phase 1 · Free wins</div>
+          <h4>Extract the already-standalone &amp; public edges</h4>
+          <p><code>gz-biometric</code> and <code>device-setup-agent</code> are already separate apps — lift them out first. Then <code>careers</code> and public/static endpoints: read-mostly, edge-cacheable, low blast radius. Proves the pipeline end to end.</p>
+        </div>
+        <div class="phase">
+          <div class="ph">Phase 2 · Async-first contexts</div>
+          <h4>Extract Communications, Audit &amp; Stats</h4>
+          <p>These are pure event consumers. Externalize the existing domain events to Kafka; the new services subscribe. Zero synchronous coupling means lowest-risk extraction of real business value.</p>
+        </div>
+        <div class="phase">
+          <div class="ph">Phase 3 · Core contexts</div>
+          <h4>Identity, Healthcare/Appointments, Billing</h4>
+          <p>The high-value, higher-risk cuts. Introduce the outbox + sagas, decouple their databases via CDC, and put an anti-corruption layer between each new service and the still-present monolith.</p>
+        </div>
+        <div class="phase">
+          <div class="ph">Phase 4 · Decompose the rest &amp; retire</div>
+          <h4>Workforce, Payroll, Ops contexts → delete the monolith</h4>
+          <p>Migrate remaining contexts, flip the last routes off the monolith, decommission the WARs. The fig has strangled the host.</p>
+        </div>
+      </div>
+
+      <div class="note">
+        <span class="tag">Sequencing principle</span>
+        <p>Extract in order of <em>risk-adjusted value</em>: standalone &amp; async first (cheap, safe, builds the muscle), money &amp; identity later (valuable, but earn the team's confidence and tooling first). Never extract payroll on day one to prove a point.</p>
+      </div>
+    </section>
+
+    <!-- 14 TALKING POINTS -->
+    <section id="talking">
+      <div class="sec-head"><span class="num">14</span><h2>Interview talking points</h2></div>
+      <p class="sec-intro">The lines that show seniority — judgment and trade-offs, not just a parts list. Keep these sharp.</p>
+      <ul>
+        <li><strong>"Microservices are an organizational tool first."</strong> They buy independent deploys and team autonomy at the cost of distributed-systems complexity. If you don't have multiple teams stepping on each other, a well-factored monolith — like this one — may be the right answer. Name the cost before the benefit.</li>
+        <li><strong>"Seven nines isn't a target, it's a tell."</strong> Walk the nines table, the series-multiplication math, and recommend 99.95–99.99% with async paths kept off the critical line. (Section 09.)</li>
+        <li><strong>"The database is where blue-green actually fails."</strong> Anyone can flip a load balancer. Expand/contract migrations and per-service versioned schema change are the real work — and this codebase's no-migration-framework stance is the gap to close. (Section 11.)</li>
+        <li><strong>"Tenancy has to fail closed."</strong> A silent default to <code>platform360</code> is survivable in one JVM and a breach across thirteen services. Propagate tenant through headers, baggage, and message metadata; throw on absence. (Section 04.)</li>
+        <li><strong>"Don't atomic-commit across services."</strong> Sagas + transactional outbox over 2PC; choreography for simple flows, orchestration once they branch. (Section 05.)</li>
+        <li><strong>"Strangler, not rewrite."</strong> Gateway in front, CDC under, anti-corruption layer between, extract by risk-adjusted value. The business never stops shipping. (Section 13.)</li>
+        <li><strong>"This codebase is already partly there."</strong> Enforced module boundaries and an in-process event bus are real assets — cite them to show you read the system, not a textbook.</li>
+        <li><strong>"Every sync dependency is a tax on availability."</strong> The most effective HA move is shrinking the synchronous critical path, not adding more redundancy to a long one.</li>
+      </ul>
+    </section>
+
+    <footer>
+      <hr class="bg-rule" style="margin-bottom:24px">
+      <p class="mono">AI-Work360-Services · monolith → microservices architecture brief</p>
+      <p>A staff-level reference for interview preparation. Treat every recommendation as a position to defend and adapt — the value is in the trade-off conversation, not the diagram.</p>
+    </footer>
+
+  </div>
+  </main>
+</div>
+
+<!-- fullscreen diagram lightbox -->
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Expanded diagram">
+  <div class="lb-stage" id="lbStage">
+    <button class="lb-close" id="lbClose" aria-label="Close diagram (Esc)">&times;</button>
+    <div class="lb-cap" id="lbCap"></div>
+    <div id="lbBody"></div>
+  </div>
+</div>
+
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({
+    startOnLoad:true,
+    securityLevel:'loose',
+    fontFamily:'IBM Plex Sans, system-ui, sans-serif',
+    themeVariables:{
+      primaryColor:'#EAF0FC', primaryBorderColor:'#1E5BD6', primaryTextColor:'#0E1A2B',
+      lineColor:'#697789', secondaryColor:'#E6F6EF', tertiaryColor:'#F6F7F9',
+      fontSize:'14px'
+    }
+  });
+</script>
+<script>
+  // mobile drawer
+  const rail = document.getElementById('rail');
+  const scrim = document.getElementById('scrim');
+  const btn = document.getElementById('menuBtn');
+  function toggle(open){ rail.classList.toggle('open',open); scrim.classList.toggle('open',open); }
+  btn.addEventListener('click',()=>toggle(!rail.classList.contains('open')));
+  scrim.addEventListener('click',()=>toggle(false));
+  document.querySelectorAll('#toc a').forEach(a=>a.addEventListener('click',()=>{ if(window.innerWidth<=980) toggle(false); }));
+
+  // scroll-spy active nav
+  const links = [...document.querySelectorAll('#toc a')];
+  const map = new Map(links.map(a=>[a.getAttribute('href').slice(1),a]));
+  const obs = new IntersectionObserver(entries=>{
+    entries.forEach(e=>{
+      if(e.isIntersecting){
+        links.forEach(l=>l.classList.remove('active'));
+        const a = map.get(e.target.id); if(a) a.classList.add('active');
+      }
+    });
+  },{rootMargin:'-45% 0px -50% 0px'});
+  document.querySelectorAll('section[id]').forEach(s=>obs.observe(s));
+
+  // ---- diagram lightbox ----
+  const lb = document.getElementById('lightbox');
+  const lbBody = document.getElementById('lbBody');
+  const lbCap = document.getElementById('lbCap');
+  const lbClose = document.getElementById('lbClose');
+  let lastFocus = null;
+
+  // add a "click to expand" hint to every diagram
+  document.querySelectorAll('.diagram').forEach(d=>{
+    const hint = document.createElement('span');
+    hint.className = 'expand-hint';
+    hint.textContent = '⤢ Click to expand';
+    d.appendChild(hint);
+    d.setAttribute('tabindex','0');
+    d.setAttribute('role','button');
+    d.setAttribute('aria-label','Expand diagram to full screen');
+  });
+
+  function openLightbox(diagram){
+    const svg = diagram.querySelector('svg');
+    if(!svg) return; // diagram not rendered yet
+    lastFocus = document.activeElement;
+    const clone = svg.cloneNode(true);
+    clone.removeAttribute('style');                 // drop mermaid's inline max-width cap
+    clone.style.width = 'min(1400px, 90vw)';
+    clone.style.maxWidth = 'none';
+    clone.style.height = 'auto';
+    const cap = diagram.querySelector('.cap');
+    lbCap.textContent = cap ? cap.textContent.trim() : '';
+    lbBody.innerHTML = '';
+    lbBody.appendChild(clone);
+    lb.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    lbClose.focus();
+  }
+  function closeLightbox(){
+    lb.classList.remove('open');
+    lbBody.innerHTML = '';
+    document.body.style.overflow = '';
+    if(lastFocus) lastFocus.focus();
+  }
+
+  document.querySelectorAll('.diagram').forEach(d=>{
+    d.addEventListener('click', ()=>openLightbox(d));
+    d.addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); openLightbox(d); } });
+  });
+  lbClose.addEventListener('click', closeLightbox);
+  lb.addEventListener('click', e=>{ if(e.target===lb) closeLightbox(); });   // backdrop click
+  document.addEventListener('keydown', e=>{ if(e.key==='Escape' && lb.classList.contains('open')) closeLightbox(); });
+</script>
+</body>
+</html>
